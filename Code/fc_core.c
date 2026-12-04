@@ -41,7 +41,7 @@ static const vehicle_profile_t PROFILES[2] = {
         .gyro_lpf_hz = 150.0f, .dterm_lpf_hz = 100.0f,
         .pid = { {0.0020f, 0.0030f, 0.00030f, 0.25f}, 
                  {0.0020f, 0.0030f, 0.00030f, 0.25f},
-                 {0.0030f, 0.0030f, 0.25f} },
+                 {0.0030f, 0.0030f, 0.00030f, 0.25f} },
         .max_rate_dps = {700.0f, 700.0f, 600.0f}, .expo = {0.3f, 0.3f, 0.3f},
         .angle_p = 6.0f, .max_angle_deg = 45.0f,
         .est_kp = 0.8f, .est_gate_g = 0.40f,
@@ -107,6 +107,29 @@ static float deadband(float x, float d)
     return fabsf(x) < d ? 0.0f : x;
 }
 
+void rc_update_from_crsf(void)
+{
+    const uint8_t *payload = &S.crsf.buf[3];
+    for (int i = 0; i < 16; i++) {
+        const int byte = i * 11 / 8;
+        const int shift = i * 11 % 8;
+        const uint32_t word =
+            (uint32_t)payload[byte] |
+            ((uint32_t)payload[byte + 1] << 8) |
+            ((byte + 2 < 22) ? ((uint32_t)payload[byte + 2] << 16) : 0u);
+        S.crsf.ch[i] = (uint16_t)((word >> shift) & 0x7ffu);
+    }
+
+    S.rc.roll = norm_ch(S.crsf.ch[0]);
+    S.rc.pitch = norm_ch(S.crsf.ch[1]);
+    S.rc.throttle = clampf(((float)S.crsf.ch[2] - 191.0f) / 1601.0f, 0.0f, 1.0f);
+    S.rc.yaw = norm_ch(S.crsf.ch[3]);
+    S.rc.arm_sw = S.crsf.ch[4] > 1500;
+    S.rc.plane_sw = S.crsf.ch[5] > 1500;
+    if (S.crsf.ch[6] < 666) S.rc.fmode_sw = 0;
+    else if (S.crsf.ch[6] < 1333) S.rc.fmode_sw = 1;
+    else S.rc.fmode_sw = 2;
+}
 
 static void pids_reset(void)
 {
@@ -390,4 +413,14 @@ void fc_get_status(fc_status_t *st)
     st->failsafe = S.failsafe;
     st->roll_deg = S.est.roll * RAD2DEG;
     st->pitch_deg = S.est.pitch * RAD2DEG;
+}
+
+void fc_init(void)
+{
+    hal_init();
+    memset(&S.crsf, 0, sizeof(S.crsf));
+    memset(&S.rc, 0, sizeof(S.rc));
+    S.initialized = false;
+    set_mode(MODE_DRONE);
+    S.initialized = true;
 }
